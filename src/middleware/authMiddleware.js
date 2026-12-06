@@ -1,9 +1,33 @@
 const jwt = require('jsonwebtoken');
+const { createClient } = require('@supabase/supabase-js');
 const prisma = require('../config/db');
 
 function getJwtSecret() {
   const raw = process.env.JWT_SECRET || 'expiry_reminder_default_secret';
   return raw.trim().replace(/^["']|["']$/g, '');
+}
+
+let supabaseServerClient = null;
+function getSupabaseServerClient() {
+  const rawUrl = process.env.SUPABASE_URL;
+  const rawKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SECRET_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_KEY;
+
+  if (!rawUrl || !rawKey) return null;
+
+  const supabaseUrl = rawUrl.trim().replace(/^["']|["']$/g, '').replace(/\/+$/, '');
+  const supabaseKey = rawKey.trim().replace(/^["']|["']$/g, '');
+  if (!supabaseUrl || !supabaseKey) return null;
+
+  if (!supabaseServerClient) {
+    supabaseServerClient = createClient(supabaseUrl, supabaseKey, {
+      auth: { persistSession: false, autoRefreshToken: false }
+    });
+  }
+  return supabaseServerClient;
 }
 
 const authenticate = async (req, res, next) => {
@@ -24,18 +48,43 @@ const authenticate = async (req, res, next) => {
       });
     }
 
-    const decoded = jwt.verify(token, getJwtSecret());
-
-    const user = await prisma.user.findUnique({
-      where: { id: decoded.id },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        avatar: true,
-        createdAt: true
+    let user = null;
+    try {
+      const decoded = jwt.verify(token, getJwtSecret());
+      user = await prisma.user.findUnique({
+        where: { id: decoded.id },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          avatar: true,
+          createdAt: true
+        }
+      });
+    } catch (jwtErr) {
+      if (jwtErr.name === 'TokenExpiredError') {
+        throw jwtErr;
       }
-    });
+
+      // Fallback: cryptographically verify Supabase access token via Supabase Auth API
+      const supabase = getSupabaseServerClient();
+      if (supabase) {
+        const { data, error } = await supabase.auth.getUser(token);
+        if (!error && data?.user?.email) {
+          const emailClean = data.user.email.toLowerCase().trim();
+          user = await prisma.user.findUnique({
+            where: { email: emailClean },
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              avatar: true,
+              createdAt: true
+            }
+          });
+        }
+      }
+    }
 
     if (!user) {
       return res.status(401).json({
