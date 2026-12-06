@@ -1,5 +1,6 @@
 const prisma = require('../config/db');
 const { calculateExpiry } = require('../utils/calculateExpiry');
+const { resolveValidCategoryForUser } = require('../utils/defaultCategories');
 
 // 1. Get All Items for Current User (with search, filter, sort)
 exports.getItems = async (req, res) => {
@@ -134,6 +135,7 @@ exports.createItem = async (req, res) => {
     const {
       name,
       categoryId,
+      categoryName,
       brand,
       quantity,
       unit,
@@ -152,19 +154,30 @@ exports.createItem = async (req, res) => {
       });
     }
 
+    const { category: validCategory, error: categoryError } = await resolveValidCategoryForUser(
+      req.user.id,
+      categoryId,
+      categoryName
+    );
+    if (categoryError || !validCategory) {
+      return res.status(400).json({
+        success: false,
+        message: categoryError || 'Invalid category selected.'
+      });
+    }
+
     let imageUrl = req.body.imageUrl || null;
     if (req.file) {
       imageUrl = `/uploads/${req.file.filename}`;
     }
 
-    const parsedCategoryId = parseInt(categoryId, 10);
     const parsedQuantity = quantity ? parseFloat(quantity) : 1;
 
     const newItem = await prisma.product.create({
       data: {
         userId: req.user.id,
         name: name.trim(),
-        categoryId: parsedCategoryId,
+        categoryId: validCategory.id,
         brand: brand ? brand.trim() : null,
         quantity: isNaN(parsedQuantity) ? 1 : parsedQuantity,
         unit: unit || 'pcs',
@@ -223,6 +236,7 @@ exports.updateItem = async (req, res) => {
     const {
       name,
       categoryId,
+      categoryName,
       brand,
       quantity,
       unit,
@@ -233,6 +247,22 @@ exports.updateItem = async (req, res) => {
       notes,
       isFavorite
     } = req.body;
+
+    let resolvedCategoryId;
+    if (categoryId !== undefined && categoryId !== '') {
+      const { category: validCategory, error: categoryError } = await resolveValidCategoryForUser(
+        req.user.id,
+        categoryId,
+        categoryName
+      );
+      if (categoryError || !validCategory) {
+        return res.status(400).json({
+          success: false,
+          message: categoryError || 'Invalid category selected.'
+        });
+      }
+      resolvedCategoryId = validCategory.id;
+    }
 
     let imageUrl = existing.imageUrl;
     if (req.file) {
@@ -247,7 +277,7 @@ exports.updateItem = async (req, res) => {
       where: { id },
       data: {
         ...(name && { name: name.trim() }),
-        ...(categoryId && { categoryId: parseInt(categoryId, 10) }),
+        ...(resolvedCategoryId !== undefined && { categoryId: resolvedCategoryId }),
         ...(brand !== undefined && { brand: brand ? brand.trim() : null }),
         ...(quantity !== undefined && { quantity: parseFloat(quantity) }),
         ...(unit && { unit }),
