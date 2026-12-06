@@ -1,9 +1,9 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
-const { createClient } = require('@supabase/supabase-js');
 const prisma = require('../config/db');
 const { sendPasswordResetEmail } = require('../services/emailService');
+const { getSupabaseServerClient, findOrCreateUserByEmail } = require('../utils/supabaseUserSync');
 
 function getJwtSecret() {
   const raw = process.env.JWT_SECRET || 'expiry_reminder_default_secret';
@@ -16,44 +16,6 @@ function generateToken(user) {
     getJwtSecret(),
     { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
   );
-}
-
-// Server-side Supabase client for verifying user tokens securely
-let supabaseServerClient = null;
-function getSupabaseServerClient() {
-  const rawUrl = process.env.SUPABASE_URL;
-  const rawKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_SECRET_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_KEY;
-
-  if (!rawUrl || !rawKey) {
-    return null;
-  }
-
-  const supabaseUrl = rawUrl.trim().replace(/^["']|["']$/g, '').replace(/\/+$/, '');
-  const supabaseKey = rawKey.trim().replace(/^["']|["']$/g, '');
-
-  if (!supabaseUrl || !supabaseKey) {
-    return null;
-  }
-
-  if (!supabaseServerClient) {
-    try {
-      supabaseServerClient = createClient(supabaseUrl, supabaseKey, {
-        auth: {
-          persistSession: false,
-          autoRefreshToken: false
-        }
-      });
-    } catch (err) {
-      console.error('Failed to initialize server-side Supabase client:', err);
-      return null;
-    }
-  }
-
-  return supabaseServerClient;
 }
 
 // 1. Register User
@@ -548,67 +510,18 @@ exports.supabaseSync = async (req, res) => {
     }
 
     // 2. Find or create user in MySQL via Prisma
-    let user = await prisma.user.findUnique({
-      where: { email: emailClean }
+    const user = await findOrCreateUserByEmail({
+      email: emailClean,
+      name: displayName,
+      avatar: userAvatar
     });
-
-    if (!user) {
-      // Create user with a secure random password hash
-      const randomPassword = crypto.randomBytes(32).toString('hex');
-      const hashedPassword = await bcrypt.hash(randomPassword, 10);
-
-      user = await prisma.user.create({
-        data: {
-          name: displayName,
-          email: emailClean,
-          password: hashedPassword,
-          avatar: userAvatar,
-          preference: {
-            create: {
-              emailNotifications: true,
-              inAppNotifications: true,
-              notify30Days: true,
-              notify15Days: true,
-              notify7Days: true,
-              notify3Days: true,
-              notify1Day: true,
-              notifyOnExpiry: true,
-              notifyAfterExpiry: true
-            }
-          }
-        },
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          avatar: true,
-          createdAt: true
-        }
-      });
-    } else {
-      // Update avatar or name if provided by Google
-      user = await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          ...(userAvatar && { avatar: userAvatar }),
-          ...(displayName && { name: displayName })
-        },
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          avatar: true,
-          createdAt: true
-        }
-      });
-    }
 
     // 3. Issue our application JWT for the backend session
     const token = generateToken(user);
 
     return res.json({
       success: true,
-      message: 'Authenticated successfully with Google.',
+      message: 'Authenticated successfully.',
       token,
       user
     });
