@@ -123,7 +123,7 @@ exports.createCategory = async (req, res) => {
     // Check if duplicate for this user
     const existing = await prisma.category.findFirst({
       where: {
-        name: cleanName,
+        name: { equals: cleanName, mode: 'insensitive' },
         OR: [
           { isDefault: true },
           { userId: req.user.id }

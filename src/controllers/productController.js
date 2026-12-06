@@ -41,10 +41,10 @@ exports.getItems = async (req, res) => {
     if (search && search.trim()) {
       const q = search.trim();
       where.OR = [
-        { name: { contains: q } },
-        { brand: { contains: q } },
-        { notes: { contains: q } },
-        { storageLocation: { contains: q } }
+        { name: { contains: q, mode: 'insensitive' } },
+        { brand: { contains: q, mode: 'insensitive' } },
+        { notes: { contains: q, mode: 'insensitive' } },
+        { storageLocation: { contains: q, mode: 'insensitive' } }
       ];
     }
 
