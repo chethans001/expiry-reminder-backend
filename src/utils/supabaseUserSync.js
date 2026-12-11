@@ -15,9 +15,22 @@ function getSupabaseServerClient() {
 
   if (!rawUrl || !rawKey) return null;
 
-  const supabaseUrl = rawUrl.trim().replace(/^["']|["']$/g, '').replace(/\/+$/, '');
-  const supabaseKey = rawKey.trim().replace(/^["']|["']$/g, '');
-  if (!supabaseUrl || !supabaseKey) return null;
+  const cleanedRawUrl = rawUrl.trim().replace(/^["']|["']$/g, '').trim();
+  const supabaseKey = rawKey.trim().replace(/^["']|["']$/g, '').trim();
+  if (!cleanedRawUrl || !supabaseKey) return null;
+
+  let supabaseUrl = '';
+  try {
+    const parsedUrl = new URL(cleanedRawUrl);
+    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+      console.error('Invalid SUPABASE_URL protocol. Expected http or https.');
+      return null;
+    }
+    supabaseUrl = parsedUrl.origin;
+  } catch {
+    console.error('Invalid SUPABASE_URL format. Could not initialize server-side Supabase client.');
+    return null;
+  }
 
   if (!supabaseServerClient) {
     try {
