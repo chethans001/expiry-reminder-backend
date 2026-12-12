@@ -2,6 +2,7 @@ const cron = require('node-cron');
 const prisma = require('../config/db');
 const { calculateExpiry } = require('../utils/calculateExpiry');
 const { sendExpiryReminderEmail } = require('./emailService');
+const { sendPushToUser } = require('./pushService');
 
 async function runExpiryCheck() {
   console.log('[CRON] Running daily expiry reminder job...');
@@ -20,6 +21,7 @@ async function runExpiryCheck() {
     });
 
     const userEmailsToBatch = new Map(); // userId -> { user, items: [] }
+    const userPushToBatch = new Map(); // userId -> { alerts: [] }
 
     for (const product of products) {
       const user = product.user;
@@ -124,6 +126,18 @@ async function runExpiryCheck() {
             });
             entry.notificationIds.push(createdNotif.id);
           }
+
+          // Add to FCM push batch (deduplicated via !existingNotif above)
+          if (!userPushToBatch.has(user.id)) {
+            userPushToBatch.set(user.id, { alerts: [] });
+          }
+          userPushToBatch.get(user.id).alerts.push({
+            productId: product.id,
+            name: product.name,
+            title,
+            message,
+            daysRemaining: days
+          });
         }
       }
     }
@@ -138,6 +152,35 @@ async function runExpiryCheck() {
             data: { sentEmail: true }
           });
         }
+      }
+    }
+
+    // Send batched FCM push notification to each user who has new alerts today
+    for (const [userId, { alerts }] of userPushToBatch) {
+      if (alerts.length === 1) {
+        const alert = alerts[0];
+        await sendPushToUser(userId, {
+          title: alert.title,
+          body: alert.message,
+          data: {
+            productId: alert.productId,
+            daysRemaining: alert.daysRemaining
+          }
+        });
+      } else if (alerts.length > 1) {
+        const previewNames = alerts.slice(0, 3).map((a) => a.name).join(', ');
+        const extraCount = alerts.length - 3;
+        const body =
+          extraCount > 0
+            ? `${previewNames}, and ${extraCount} more item(s) need your attention.`
+            : `${previewNames} need your attention.`;
+        await sendPushToUser(userId, {
+          title: `⏰ Expiry Reminder: ${alerts.length} items need attention`,
+          body,
+          data: {
+            count: alerts.length
+          }
+        });
       }
     }
 
