@@ -1,4 +1,5 @@
-const admin = require('firebase-admin');
+const { initializeApp, getApps, cert } = require('firebase-admin/app');
+const { getMessaging } = require('firebase-admin/messaging');
 const prisma = require('../config/db');
 
 let firebaseInitialized = false;
@@ -11,9 +12,9 @@ function cleanEnv(val) {
 
 function getFirebaseMessaging() {
   if (!firebaseInitialized) {
-    if (Array.isArray(admin.apps) && admin.apps.length > 0) {
+    if (getApps().length > 0) {
       firebaseInitialized = true;
-      return admin.messaging();
+      return getMessaging();
     }
 
     let credential = null;
@@ -25,7 +26,7 @@ function getFirebaseMessaging() {
         if (parsed.private_key && typeof parsed.private_key === 'string') {
           parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
         }
-        credential = admin.credential.cert(parsed);
+        credential = cert(parsed);
       } catch (err) {
         console.error('[FCM] Failed to parse FIREBASE_SERVICE_ACCOUNT_JSON:', err.message);
         return null;
@@ -36,7 +37,7 @@ function getFirebaseMessaging() {
       const privateKey = cleanEnv(process.env.FIREBASE_PRIVATE_KEY).replace(/\\n/g, '\n');
 
       if (projectId && clientEmail && privateKey) {
-        credential = admin.credential.cert({
+        credential = cert({
           projectId,
           clientEmail,
           privateKey
@@ -53,7 +54,7 @@ function getFirebaseMessaging() {
     }
 
     try {
-      admin.initializeApp({ credential });
+      initializeApp({ credential });
       firebaseInitialized = true;
       console.log('[FCM] Firebase Admin SDK initialized.');
     } catch (err) {
@@ -62,7 +63,7 @@ function getFirebaseMessaging() {
     }
   }
 
-  return admin.messaging();
+  return getMessaging();
 }
 
 /**
