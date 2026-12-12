@@ -146,7 +146,7 @@ async function runExpiryCheck() {
     for (const [, { user, items, notificationIds }] of userEmailsToBatch) {
       if (items.length > 0) {
         const result = await sendExpiryReminderEmail(user, items);
-        if (result && notificationIds.length > 0) {
+        if (result && !result.simulated && notificationIds.length > 0) {
           await prisma.notification.updateMany({
             where: { id: { in: notificationIds } },
             data: { sentEmail: true }

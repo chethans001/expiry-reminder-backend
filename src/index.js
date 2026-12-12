@@ -9,6 +9,7 @@ const productRoutes = require('./routes/productRoutes');
 const categoryRoutes = require('./routes/categoryRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const reportRoutes = require('./routes/reportRoutes');
+const emailReminderRoutes = require('./routes/emailReminderRoutes');
 const { initCron } = require('./services/cronService');
 
 const app = express();
@@ -83,6 +84,7 @@ app.use('/api/products', productRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/reports', reportRoutes);
+app.use('/api/email-reminders', emailReminderRoutes);
 
 // 404 Route Handler for unmatched API calls
 app.all('/api/*', (req, res) => {
