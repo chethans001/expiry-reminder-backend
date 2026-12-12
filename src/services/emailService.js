@@ -1,59 +1,54 @@
-const nodemailer = require('nodemailer');
+const { Resend } = require('resend');
 
-let transporter = null;
+let resendClient = null;
 
 function cleanEnv(val) {
   if (!val || typeof val !== 'string') return '';
   return val.trim().replace(/^["']|["']$/g, '').trim();
 }
 
-function getTransporter() {
-  if (!transporter) {
-    const emailUser = cleanEnv(process.env.SMTP_USER || process.env.EMAIL_USER);
-    const emailPass = cleanEnv(process.env.SMTP_PASS || process.env.EMAIL_PASS);
-    const emailService = cleanEnv(process.env.EMAIL_SERVICE);
-    const smtpHost = cleanEnv(process.env.SMTP_HOST);
+function getResendClient() {
+  const apiKey = cleanEnv(process.env.RESEND_API_KEY);
+  if (!apiKey) return null;
 
-    if (emailUser && emailPass) {
-      if (emailService) {
-        transporter = nodemailer.createTransport({
-          service: emailService,
-          auth: {
-            user: emailUser,
-            pass: emailPass
-          }
-        });
-      } else {
-        transporter = nodemailer.createTransport({
-          host: smtpHost || 'smtp.gmail.com',
-          port: parseInt(cleanEnv(process.env.SMTP_PORT) || '587', 10),
-          secure: cleanEnv(process.env.SMTP_PORT) === '465',
-          auth: {
-            user: emailUser,
-            pass: emailPass
-          }
-        });
-      }
-      transporter._isSimulated = false;
-    } else {
-      // In development without credentials, create a simulated transporter
-      transporter = {
-        _isSimulated: true,
-        sendMail: async (mailOptions) => {
-          console.log('--- [EMAIL DISPATCH - DEV SIMULATION] ---');
-          console.log(`To: ${mailOptions.to}`);
-          console.log(`Subject: ${mailOptions.subject}`);
-          console.log('-----------------------------------------');
-          return { messageId: 'simulated-' + Date.now(), simulated: true };
-        }
-      };
-    }
+  if (!resendClient) {
+    resendClient = new Resend(apiKey);
   }
-  return transporter;
+  return resendClient;
 }
 
 function getFromAddress() {
-  return process.env.SMTP_FROM || process.env.EMAIL_FROM || '"Expiry Reminder" <reminders@expiryreminder.app>';
+  return cleanEnv(process.env.RESEND_FROM_EMAIL) || 'onboarding@resend.dev';
+}
+
+async function dispatchEmail({ to, subject, html, text, context = 'email' }) {
+  const client = getResendClient();
+  const from = getFromAddress();
+
+  if (!client) {
+    console.log(`--- [EMAIL DISPATCH - DEV SIMULATION] (${context}) ---`);
+    console.log(`From: ${from}`);
+    console.log(`To: ${to}`);
+    console.log(`Subject: ${subject}`);
+    console.log('--------------------------------------------------------');
+    return { messageId: 'simulated-' + Date.now(), simulated: true };
+  }
+
+  const { data, error } = await client.emails.send({
+    from,
+    to,
+    subject,
+    html,
+    text
+  });
+
+  if (error) {
+    console.error(`[EMAIL ERROR] (${context}) to=${to} message=${error.message || 'Unknown Resend error'}`);
+    throw new Error(error.message || 'Failed to send email via Resend.');
+  }
+
+  console.log(`[EMAIL SENT] (${context}) to=${to} id=${data?.id || 'unknown'}`);
+  return { messageId: data?.id || null, simulated: false };
 }
 
 function formatExpiryDate(dateVal) {
@@ -77,7 +72,6 @@ function formatRemainingDays(days) {
 
 async function sendExpiryReminderEmail(user, items) {
   try {
-    const t = getTransporter();
     const itemsListHtml = items.map(item => `
       <li style="margin-bottom: 12px; padding: 10px 12px; background: #f8fafc; border-radius: 8px; border-left: 4px solid ${item.daysRemaining <= 1 ? '#e11d48' : '#f59e0b'};">
         <div style="font-size: 15px; font-weight: bold; color: #0f172a;">${item.name}</div>
@@ -120,21 +114,20 @@ async function sendExpiryReminderEmail(user, items) {
       </div>
     `;
 
-    return await t.sendMail({
-      from: getFromAddress(),
+    return await dispatchEmail({
       to: user.email,
       subject: `⏰ Expiry Reminder: ${items.length} item(s) need your attention`,
       html,
-      text: `Hello ${user.name || 'there'},\n\nHere are your upcoming expiry alerts:\n${itemsListText}\n\nCheck your dashboard: ${process.env.CLIENT_URL || 'http://localhost:5173'}/dashboard`
+      text: `Hello ${user.name || 'there'},\n\nHere are your upcoming expiry alerts:\n${itemsListText}\n\nCheck your dashboard: ${process.env.CLIENT_URL || 'http://localhost:5173'}/dashboard`,
+      context: 'expiry-reminder'
     });
   } catch (error) {
-    console.error('Error sending reminder email:', error);
+    console.error('Error sending reminder email:', error.message || error);
     return null;
   }
 }
 
 async function sendTestEmail(user) {
-  const t = getTransporter();
   const html = `
     <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; background: #fafafa; border-radius: 12px; border: 1px solid #e2e8f0;">
       <div style="background: linear-gradient(135deg, #6366f1 0%, #a855f7 100%); padding: 20px; border-radius: 8px; text-align: center; color: white;">
@@ -149,24 +142,23 @@ async function sendTestEmail(user) {
     </div>
   `;
 
-  const info = await t.sendMail({
-    from: getFromAddress(),
+  const info = await dispatchEmail({
     to: user.email,
     subject: '✅ Test Email - Expiry Reminder Notifications',
     html,
-    text: `Hello ${user.name || 'there'},\nThis is a test email from Expiry Reminder. Alerts will be sent to ${user.email}.`
+    text: `Hello ${user.name || 'there'},\nThis is a test email from Expiry Reminder. Alerts will be sent to ${user.email}.`,
+    context: 'test-email'
   });
 
   return {
     success: true,
-    simulated: Boolean(t._isSimulated || info?.simulated),
+    simulated: Boolean(info?.simulated),
     messageId: info?.messageId
   };
 }
 
 async function sendPasswordResetEmail(user, resetToken) {
   try {
-    const t = getTransporter();
     const clientUrl = (cleanEnv(process.env.CLIENT_URL) || 'http://localhost:5173').replace(/\/+$/, '');
     const resetUrl = `${clientUrl}/reset-password?token=${encodeURIComponent(resetToken)}&email=${encodeURIComponent(user.email)}`;
 
@@ -189,15 +181,15 @@ async function sendPasswordResetEmail(user, resetToken) {
       </div>
     `;
 
-    return await t.sendMail({
-      from: getFromAddress(),
+    return await dispatchEmail({
       to: user.email,
       subject: '🔑 Password Reset Request - Expiry Reminder',
       html,
-      text: `Hello ${user.name},\nReset your password here: ${resetUrl}`
+      text: `Hello ${user.name},\nReset your password here: ${resetUrl}`,
+      context: 'password-reset'
     });
   } catch (error) {
-    console.error('Error sending reset email:', error);
+    console.error('Error sending reset email:', error.message || error);
     return null;
   }
 }
