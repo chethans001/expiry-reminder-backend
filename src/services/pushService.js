@@ -105,6 +105,15 @@ async function sendPushToUser(userId, { title, body, data = {} }) {
         notification: {
           sound: 'default'
         }
+      },
+      webpush: {
+        notification: {
+          icon: '/favicon.svg',
+          badge: '/favicon.svg'
+        },
+        fcmOptions: {
+          link: '/notifications'
+        }
       }
     });
 
