@@ -103,7 +103,8 @@ async function sendPushToUser(userId, { title, body, data = {} }) {
       android: {
         priority: 'high',
         notification: {
-          sound: 'default'
+          channelId: 'expiry_reminders_v2',
+          sound: 'expiry_reminder_tone'
         }
       },
       webpush: {

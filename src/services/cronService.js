@@ -1,11 +1,44 @@
 const cron = require('node-cron');
 const prisma = require('../config/db');
-const { calculateExpiry } = require('../utils/calculateExpiry');
+const { calculateExpiry, getIstDayStart } = require('../utils/calculateExpiry');
 const { sendExpiryReminderEmail } = require('./emailService');
 const { sendPushToUser } = require('./pushService');
 
+let inFlightGlobalCheck = null;
+const inFlightUserChecks = new Map();
+
 async function runExpiryCheck(options = {}) {
   const scopedUserId = options?.userId ? Number(options.userId) : null;
+
+  if (!scopedUserId) {
+    if (inFlightGlobalCheck) {
+      console.log('[CRON] Global expiry check already in progress; waiting for active run.');
+      return inFlightGlobalCheck;
+    }
+
+    inFlightGlobalCheck = executeExpiryCheck(null).finally(() => {
+      inFlightGlobalCheck = null;
+    });
+    return inFlightGlobalCheck;
+  }
+
+  if (inFlightGlobalCheck) {
+    await inFlightGlobalCheck;
+  }
+
+  if (inFlightUserChecks.has(scopedUserId)) {
+    console.log(`[CRON] Scoped expiry check for user ${scopedUserId} already in progress; waiting.`);
+    return inFlightUserChecks.get(scopedUserId);
+  }
+
+  const userPromise = executeExpiryCheck(scopedUserId).finally(() => {
+    inFlightUserChecks.delete(scopedUserId);
+  });
+  inFlightUserChecks.set(scopedUserId, userPromise);
+  return userPromise;
+}
+
+async function executeExpiryCheck(scopedUserId) {
   console.log(scopedUserId ? `[CRON] Running scoped expiry check for user ${scopedUserId}...` : '[CRON] Running daily expiry reminder job...');
   try {
     // 1. Fetch active products (all users for cron, or scoped to one user for manual trigger)
@@ -88,9 +121,8 @@ async function runExpiryCheck(options = {}) {
 
       if (!shouldNotify) continue;
 
-      // Prevent duplicate notification/email for the same product and stage today
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
+      // Prevent duplicate notification/email for the same product and stage today (IST)
+      const todayStart = getIstDayStart();
 
       const existingNotif = await prisma.notification.findFirst({
         where: {
@@ -196,17 +228,23 @@ async function runExpiryCheck(options = {}) {
 }
 
 function initCron() {
-  // Schedule to run every day at 00:05 (5 minutes after midnight)
-  cron.schedule('5 0 * * *', () => {
-    runExpiryCheck();
-  });
+  // Schedule to run every day at 9:00 AM IST (Asia/Kolkata)
+  cron.schedule(
+    '0 9 * * *',
+    () => {
+      runExpiryCheck();
+    },
+    {
+      timezone: 'Asia/Kolkata'
+    }
+  );
 
   // Also trigger a check after server starts
   setTimeout(() => {
     runExpiryCheck();
   }, 5000);
 
-  console.log('[CRON] Daily notification scheduler initialized.');
+  console.log('[CRON] Daily notification scheduler initialized (09:00 Asia/Kolkata).');
 }
 
 module.exports = {

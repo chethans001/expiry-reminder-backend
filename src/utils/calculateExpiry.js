@@ -7,15 +7,35 @@
  * - Expired: Expiry date has passed (< 0 days)
  */
 
-function calculateExpiry(expiryDateInput) {
+const APP_TIMEZONE = 'Asia/Kolkata';
+
+const istDateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: APP_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit'
+});
+
+function getIstCalendarDateUtcMs(date) {
+  const istDateStr = istDateFormatter.format(date); // YYYY-MM-DD in Asia/Kolkata
+  const [year, month, day] = istDateStr.split('-').map(Number);
+  return Date.UTC(year, month - 1, day);
+}
+
+function getIstDayStart(date = new Date()) {
+  const istDateStr = istDateFormatter.format(date);
+  return new Date(`${istDateStr}T00:00:00+05:30`);
+}
+
+function calculateExpiry(expiryDateInput, nowInput = new Date()) {
   if (!expiryDateInput) return null;
 
   const expiry = new Date(expiryDateInput);
-  const today = new Date();
+  if (Number.isNaN(expiry.getTime())) return null;
 
-  // Normalize dates to midnight for accurate day comparison
-  const expUtc = Date.UTC(expiry.getFullYear(), expiry.getMonth(), expiry.getDate());
-  const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  // Normalize both dates to midnight in Asia/Kolkata for accurate Indian calendar day comparison
+  const expUtc = getIstCalendarDateUtcMs(expiry);
+  const todayUtc = getIstCalendarDateUtcMs(nowInput);
 
   const msPerDay = 1000 * 60 * 60 * 24;
   const daysRemaining = Math.round((expUtc - todayUtc) / msPerDay);
@@ -70,4 +90,8 @@ function calculateExpiry(expiryDateInput) {
   };
 }
 
-module.exports = { calculateExpiry };
+module.exports = {
+  APP_TIMEZONE,
+  calculateExpiry,
+  getIstDayStart
+};
