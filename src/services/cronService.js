@@ -51,38 +51,39 @@ async function runExpiryCheck(options = {}) {
       let notificationType = 'EXPIRING_SOON';
       let title = '';
       let message = '';
+      const location = product.storageLocation || 'Storage';
 
       if (days === 30 && pref.notify30Days) {
         shouldNotify = true;
-        title = 'Expiry Notice: 30 Days Left';
-        message = `"${product.name}" in ${product.storageLocation} expires in 30 days.`;
+        title = 'Expiring Soon';
+        message = `${product.name} expires in 30 days. Location: ${location}.`;
       } else if (days === 15 && pref.notify15Days) {
         shouldNotify = true;
-        title = 'Expiry Notice: 15 Days Left';
-        message = `"${product.name}" in ${product.storageLocation} expires in 15 days.`;
+        title = 'Expiring Soon';
+        message = `${product.name} expires in 15 days. Location: ${location}.`;
       } else if (days === 7 && pref.notify7Days) {
         shouldNotify = true;
-        title = 'Urgent Reminder: 7 Days Left';
-        message = `"${product.name}" in ${product.storageLocation} expires in 1 week.`;
+        title = 'Expiring Soon';
+        message = `${product.name} expires in 7 days. Location: ${location}.`;
       } else if (days === 3 && pref.notify3Days) {
         shouldNotify = true;
-        title = 'Urgent Reminder: 3 Days Left';
-        message = `"${product.name}" expires in 3 days. Use it soon!`;
+        title = 'Expiring Soon';
+        message = `${product.name} expires in 3 days. Location: ${location}.`;
       } else if (days === 1 && pref.notify1Day) {
         shouldNotify = true;
-        title = 'Urgent Reminder: Expires Tomorrow!';
-        message = `"${product.name}" in ${product.storageLocation} expires tomorrow!`;
+        title = 'Expiring Tomorrow';
+        message = `${product.name} expires tomorrow. Location: ${location}.`;
       } else if (days === 0 && pref.notifyOnExpiry) {
         shouldNotify = true;
         notificationType = 'EXPIRING_TODAY';
-        title = 'Expires Today!';
-        message = `"${product.name}" reaches its expiry date today!`;
+        title = 'Expires Today';
+        message = `${product.name} expires today. Please check this item.`;
       } else if (days < 0 && days >= -3 && pref.notifyAfterExpiry) {
         // Notify for recently expired items
         shouldNotify = true;
         notificationType = 'EXPIRED';
-        title = 'Product Expired';
-        message = `"${product.name}" expired ${Math.abs(days)} day(s) ago. Check before using.`;
+        title = 'Item Expired';
+        message = `${product.name} has expired. Location: ${location}.`;
       }
 
       if (!shouldNotify) continue;
