@@ -1,6 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
 const path = require('path');
 const rateLimit = require('express-rate-limit');
 
@@ -15,13 +16,22 @@ const { initCron } = require('./services/cronService');
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+app.disable('x-powered-by');
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: 'cross-origin' }
+}));
+
 // Enable reverse proxy trust for deployments behind Render / proxies (for secure cookies and accurate rate limiting)
 app.set('trust proxy', 1);
 
-// CORS configuration supporting Vercel frontend deployments and local dev
+// CORS configuration supporting production Vercel frontend, Capacitor Android, and local dev
 const allowedOrigins = [
+  'https://expiry-reminder-0318.vercel.app',
   process.env.CLIENT_URL,
   process.env.FRONTEND_URL,
+  'capacitor://localhost',
+  'http://localhost',
+  'https://localhost',
   'http://localhost:5173',
   'http://localhost:3000',
   'http://127.0.0.1:5173',
@@ -30,20 +40,18 @@ const allowedOrigins = [
 
 app.use(cors({
   origin: (origin, callback) => {
-    // Allow server-to-server, curl, Postman or same-origin requests where origin is not set
+    // Allow native mobile clients, Apps Script, curl, or same-origin requests without Origin
     if (!origin) return callback(null, true);
 
     const lowerOrigin = origin.toLowerCase().trim().replace(/\/+$/, '');
     const isExplicitlyAllowed = allowedOrigins.includes(lowerOrigin);
-    const isVercelOrigin = /^https:\/\/.*\.vercel\.app$/.test(lowerOrigin);
-    const isDev = process.env.NODE_ENV !== 'production';
+    const isDevLocalhost = process.env.NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(lowerOrigin);
 
-    if (isExplicitlyAllowed || isVercelOrigin || isDev) {
+    if (isExplicitlyAllowed || isDevLocalhost) {
       return callback(null, origin);
     }
 
-    // Default allow with origin reflection for cross-origin client access
-    return callback(null, origin);
+    return callback(null, false);
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
@@ -51,16 +59,34 @@ app.use(cors({
   exposedHeaders: ['Content-Range', 'X-Content-Range']
 }));
 
-// Rate limiting (generous for personal household use)
+// Rate limiting
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
   message: {
     success: false,
     message: 'Too many requests from this IP, please try again later.'
   }
 });
 app.use('/api/', limiter);
+
+// Stricter brute-force protection for authentication & password recovery endpoints
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many authentication attempts. Please try again in 15 minutes.'
+  }
+});
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/register', authLimiter);
+app.use('/api/auth/forgot-password', authLimiter);
+app.use('/api/auth/reset-password', authLimiter);
 
 // Request parsing
 app.use(express.json());
@@ -107,9 +133,17 @@ app.get('*', (req, res, next) => {
 // Global Error Handler
 app.use((err, req, res, next) => {
   console.error('Unhandled Application Error:', err);
-  return res.status(err.status || 500).json({
+  if (err && err.name === 'MulterError') {
+    const message = err.code === 'LIMIT_FILE_SIZE'
+      ? 'Uploaded file exceeds the 5 MB size limit.'
+      : 'Invalid file upload request.';
+    return res.status(400).json({ success: false, message });
+  }
+  const status = err?.status && err.status >= 400 && err.status < 500 ? err.status : 500;
+  const message = status < 500 && err?.message ? err.message : 'Internal Server Error';
+  return res.status(status).json({
     success: false,
-    message: err.message || 'Internal Server Error'
+    message
   });
 });
 

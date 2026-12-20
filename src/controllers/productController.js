@@ -1,6 +1,7 @@
 const prisma = require('../config/db');
 const { calculateExpiry } = require('../utils/calculateExpiry');
 const { resolveValidCategoryForUser } = require('../utils/defaultCategories');
+const { uploadProductImage, deleteProductImageByUrl } = require('../services/storageService');
 
 // 1. Get All Items for Current User (with search, filter, sort)
 exports.getItems = async (req, res) => {
@@ -131,6 +132,7 @@ exports.getItemById = async (req, res) => {
 
 // 3. Add Item
 exports.createItem = async (req, res) => {
+  let newlyUploadedUrl = null;
   try {
     const {
       name,
@@ -168,7 +170,8 @@ exports.createItem = async (req, res) => {
 
     let imageUrl = req.body.imageUrl || null;
     if (req.file) {
-      imageUrl = `/uploads/${req.file.filename}`;
+      newlyUploadedUrl = await uploadProductImage(req.user.id, req.file);
+      imageUrl = newlyUploadedUrl;
     }
 
     const parsedQuantity = quantity ? parseFloat(quantity) : 1;
@@ -215,6 +218,13 @@ exports.createItem = async (req, res) => {
       }
     });
   } catch (error) {
+    if (newlyUploadedUrl) {
+      try {
+        await deleteProductImageByUrl(newlyUploadedUrl, req.user.id);
+      } catch (cleanupErr) {
+        console.warn('[STORAGE] Cleanup after failed createItem failed:', cleanupErr.message);
+      }
+    }
     console.error('Create item error:', error);
     return res.status(500).json({ success: false, message: 'Failed to create item.' });
   }
@@ -222,6 +232,7 @@ exports.createItem = async (req, res) => {
 
 // 4. Update Item
 exports.updateItem = async (req, res) => {
+  let newlyUploadedUrl = null;
   try {
     const id = parseInt(req.params.id, 10);
 
@@ -264,9 +275,11 @@ exports.updateItem = async (req, res) => {
       resolvedCategoryId = validCategory.id;
     }
 
-    let imageUrl = existing.imageUrl;
+    const oldImageUrl = existing.imageUrl;
+    let imageUrl = oldImageUrl;
     if (req.file) {
-      imageUrl = `/uploads/${req.file.filename}`;
+      newlyUploadedUrl = await uploadProductImage(req.user.id, req.file);
+      imageUrl = newlyUploadedUrl;
     } else if (req.body.removeImage === 'true' || req.body.removeImage === true) {
       imageUrl = null;
     } else if (req.body.imageUrl !== undefined) {
@@ -294,6 +307,10 @@ exports.updateItem = async (req, res) => {
       }
     });
 
+    if (oldImageUrl && oldImageUrl !== imageUrl) {
+      await deleteProductImageByUrl(oldImageUrl, req.user.id);
+    }
+
     // Log Activity
     await prisma.activityLog.create({
       data: {
@@ -315,6 +332,13 @@ exports.updateItem = async (req, res) => {
       }
     });
   } catch (error) {
+    if (newlyUploadedUrl) {
+      try {
+        await deleteProductImageByUrl(newlyUploadedUrl, req.user.id);
+      } catch (cleanupErr) {
+        console.warn('[STORAGE] Cleanup after failed updateItem failed:', cleanupErr.message);
+      }
+    }
     console.error('Update item error:', error);
     return res.status(500).json({ success: false, message: 'Failed to update item.' });
   }
@@ -417,6 +441,10 @@ exports.permanentDeleteItem = async (req, res) => {
       where: { id }
     });
 
+    if (existing.imageUrl) {
+      await deleteProductImageByUrl(existing.imageUrl, req.user.id);
+    }
+
     return res.json({
       success: true,
       message: 'Item permanently deleted.'
@@ -460,6 +488,17 @@ exports.toggleFavorite = async (req, res) => {
 exports.useItem = async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ success: false, message: 'Invalid item ID.' });
+    }
+
+    const existing = await prisma.product.findFirst({
+      where: { id, userId: req.user.id, isDeleted: false }
+    });
+
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Item not found.' });
+    }
 
     const updated = await prisma.product.update({
       where: { id },

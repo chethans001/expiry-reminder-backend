@@ -201,10 +201,10 @@ exports.updatePreferences = async (req, res) => {
   }
 };
 
-// 8. Trigger Manual Expiry Check (for instant testing)
+// 8. Trigger Manual Expiry Check (scoped to the authenticated user)
 exports.triggerCheck = async (req, res) => {
   try {
-    await runExpiryCheck();
+    await runExpiryCheck({ userId: req.user.id });
     return res.json({
       success: true,
       message: 'Expiry check triggered successfully.'

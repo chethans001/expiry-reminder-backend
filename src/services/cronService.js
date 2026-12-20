@@ -4,12 +4,16 @@ const { calculateExpiry } = require('../utils/calculateExpiry');
 const { sendExpiryReminderEmail } = require('./emailService');
 const { sendPushToUser } = require('./pushService');
 
-async function runExpiryCheck() {
-  console.log('[CRON] Running daily expiry reminder job...');
+async function runExpiryCheck(options = {}) {
+  const scopedUserId = options?.userId ? Number(options.userId) : null;
+  console.log(scopedUserId ? `[CRON] Running scoped expiry check for user ${scopedUserId}...` : '[CRON] Running daily expiry reminder job...');
   try {
-    // 1. Fetch all active products (not deleted)
+    // 1. Fetch active products (all users for cron, or scoped to one user for manual trigger)
     const products = await prisma.product.findMany({
-      where: { isDeleted: false },
+      where: {
+        isDeleted: false,
+        ...(scopedUserId ? { userId: scopedUserId } : {})
+      },
       include: {
         category: true,
         user: {

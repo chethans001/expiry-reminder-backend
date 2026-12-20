@@ -8,8 +8,8 @@ router.use(authenticate);
 
 router.get('/', productController.getItems);
 router.get('/:id', productController.getItemById);
-router.post('/', upload.single('image'), productController.createItem);
-router.put('/:id', upload.single('image'), productController.updateItem);
+router.post('/', upload.single('image'), upload.verifyUploadedImage, productController.createItem);
+router.put('/:id', upload.single('image'), upload.verifyUploadedImage, productController.updateItem);
 router.delete('/:id', productController.deleteItem); // Soft delete -> Trash
 router.post('/:id/restore', productController.restoreItem); // Restore from Trash
 router.delete('/:id/permanent', productController.permanentDeleteItem); // Hard delete

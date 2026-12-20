@@ -6,8 +6,12 @@ const { sendPasswordResetEmail } = require('../services/emailService');
 const { getSupabaseServerClient, findOrCreateUserByEmail } = require('../utils/supabaseUserSync');
 
 function getJwtSecret() {
-  const raw = process.env.JWT_SECRET || 'expiry_reminder_default_secret';
-  return raw.trim().replace(/^["']|["']$/g, '');
+  const raw = process.env.JWT_SECRET;
+  const cleaned = typeof raw === 'string' ? raw.trim().replace(/^["']|["']$/g, '').trim() : '';
+  if (!cleaned) {
+    throw new Error('JWT_SECRET environment variable is not configured.');
+  }
+  return cleaned;
 }
 
 function generateToken(user) {
