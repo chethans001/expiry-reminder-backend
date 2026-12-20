@@ -141,7 +141,23 @@ exports.getPreferences = async (req, res) => {
       });
     }
 
-    return res.json({ success: true, preferences: pref });
+    const deviceTokens = await prisma.deviceToken.findMany({
+      where: { userId: req.user.id },
+      select: { platform: true }
+    });
+    const androidDeviceCount = deviceTokens.filter((d) => d.platform === 'android').length;
+    const webDeviceCount = deviceTokens.filter((d) => d.platform === 'web').length;
+
+    return res.json({
+      success: true,
+      preferences: pref,
+      devicePushStatus: {
+        androidEnabled: androidDeviceCount > 0,
+        androidDeviceCount,
+        webEnabled: webDeviceCount > 0,
+        webDeviceCount
+      }
+    });
   } catch (error) {
     console.error('Get preferences error:', error);
     return res.status(500).json({ success: false, message: 'Failed to get notification preferences.' });
