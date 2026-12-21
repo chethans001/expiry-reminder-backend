@@ -7,6 +7,8 @@ const upload = require('../middleware/uploadMiddleware');
 router.use(authenticate);
 
 router.get('/', productController.getItems);
+router.get('/locations', productController.getStorageLocations);
+router.post('/locations', productController.addStorageLocation);
 router.get('/:id', productController.getItemById);
 router.post('/', upload.single('image'), upload.verifyUploadedImage, productController.createItem);
 router.put('/:id', upload.single('image'), upload.verifyUploadedImage, productController.updateItem);

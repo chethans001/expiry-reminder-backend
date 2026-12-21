@@ -3,6 +3,111 @@ const { calculateExpiry } = require('../utils/calculateExpiry');
 const { resolveValidCategoryForUser } = require('../utils/defaultCategories');
 const { uploadProductImage, deleteProductImageByUrl } = require('../services/storageService');
 
+const DEFAULT_STORAGE_LOCATIONS = [
+  'Refrigerator',
+  'Freezer',
+  'Kitchen Shelf',
+  'Kitchen Cabinet',
+  'Bathroom Shelf',
+  'Bathroom',
+  'Medicine Box',
+  'Medicine Cabinet',
+  'Other'
+];
+
+async function getUserStorageLocationsList(userId) {
+  const [productLocs, customLogs] = await Promise.all([
+    prisma.product.findMany({
+      where: { userId, isDeleted: false },
+      select: { storageLocation: true },
+      distinct: ['storageLocation']
+    }),
+    prisma.activityLog.findMany({
+      where: { userId, action: 'CUSTOM_STORAGE_LOCATION' },
+      select: { details: true },
+      orderBy: { createdAt: 'asc' }
+    })
+  ]);
+
+  const seen = new Set(DEFAULT_STORAGE_LOCATIONS.map((l) => l.toLowerCase()));
+  const custom = [];
+
+  for (const row of customLogs) {
+    const val = typeof row.details === 'string' ? row.details.trim() : '';
+    if (val && !seen.has(val.toLowerCase())) {
+      seen.add(val.toLowerCase());
+      custom.push(val);
+    }
+  }
+
+  for (const row of productLocs) {
+    const val = typeof row.storageLocation === 'string' ? row.storageLocation.trim() : '';
+    if (val && !seen.has(val.toLowerCase())) {
+      seen.add(val.toLowerCase());
+      custom.push(val);
+    }
+  }
+
+  return custom;
+}
+
+// 0. Get Per-User Custom Storage Locations
+exports.getStorageLocations = async (req, res) => {
+  try {
+    const customLocations = await getUserStorageLocationsList(req.user.id);
+    return res.json({
+      success: true,
+      locations: customLocations
+    });
+  } catch (error) {
+    console.error('Fetch storage locations error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to fetch storage locations.' });
+  }
+};
+
+// 0b. Save Per-User Custom Storage Location
+exports.addStorageLocation = async (req, res) => {
+  try {
+    const rawName = req.body?.name;
+    const clean = typeof rawName === 'string' ? rawName.trim().slice(0, 80) : '';
+    if (!clean) {
+      return res.status(400).json({
+        success: false,
+        message: 'Storage location name is required.'
+      });
+    }
+
+    const customLocations = await getUserStorageLocationsList(req.user.id);
+    const allKnown = [...DEFAULT_STORAGE_LOCATIONS, ...customLocations];
+    const existing = allKnown.find((loc) => loc.toLowerCase() === clean.toLowerCase());
+
+    if (existing) {
+      return res.json({
+        success: true,
+        duplicate: true,
+        location: existing
+      });
+    }
+
+    await prisma.activityLog.create({
+      data: {
+        userId: req.user.id,
+        action: 'CUSTOM_STORAGE_LOCATION',
+        details: clean
+      }
+    });
+
+    return res.status(201).json({
+      success: true,
+      duplicate: false,
+      location: clean
+    });
+  } catch (error) {
+    console.error('Create storage location error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to save storage location.' });
+  }
+};
+
 // 1. Get All Items for Current User (with search, filter, sort)
 exports.getItems = async (req, res) => {
   try {
@@ -149,7 +254,10 @@ exports.createItem = async (req, res) => {
       isFavorite
     } = req.body;
 
-    if (!name || !categoryId || !expiryDate) {
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    const cleanCategoryId = categoryId !== undefined && categoryId !== null ? String(categoryId).trim() : '';
+
+    if (!cleanName || !cleanCategoryId || cleanCategoryId === 'null' || cleanCategoryId === 'undefined' || !expiryDate) {
       return res.status(400).json({
         success: false,
         message: 'Item name, category, and expiry date are required.'
@@ -158,7 +266,7 @@ exports.createItem = async (req, res) => {
 
     const { category: validCategory, error: categoryError } = await resolveValidCategoryForUser(
       req.user.id,
-      categoryId,
+      cleanCategoryId,
       categoryName
     );
     if (categoryError || !validCategory) {
@@ -187,7 +295,7 @@ exports.createItem = async (req, res) => {
         purchaseDate: purchaseDate ? new Date(purchaseDate) : null,
         manufacturingDate: manufacturingDate ? new Date(manufacturingDate) : null,
         expiryDate: new Date(expiryDate),
-        storageLocation: storageLocation || 'Kitchen',
+        storageLocation: typeof storageLocation === 'string' ? storageLocation.trim() : '',
         notes: notes ? notes.trim() : null,
         imageUrl,
         isFavorite: isFavorite === 'true' || isFavorite === true
@@ -260,10 +368,17 @@ exports.updateItem = async (req, res) => {
     } = req.body;
 
     let resolvedCategoryId;
-    if (categoryId !== undefined && categoryId !== '') {
+    if (categoryId !== undefined) {
+      const cleanCategoryId = categoryId !== null ? String(categoryId).trim() : '';
+      if (!cleanCategoryId || cleanCategoryId === 'null' || cleanCategoryId === 'undefined') {
+        return res.status(400).json({
+          success: false,
+          message: 'Category is required and cannot be empty.'
+        });
+      }
       const { category: validCategory, error: categoryError } = await resolveValidCategoryForUser(
         req.user.id,
-        categoryId,
+        cleanCategoryId,
         categoryName
       );
       if (categoryError || !validCategory) {
@@ -297,7 +412,9 @@ exports.updateItem = async (req, res) => {
         ...(purchaseDate !== undefined && { purchaseDate: purchaseDate ? new Date(purchaseDate) : null }),
         ...(manufacturingDate !== undefined && { manufacturingDate: manufacturingDate ? new Date(manufacturingDate) : null }),
         ...(expiryDate && { expiryDate: new Date(expiryDate) }),
-        ...(storageLocation && { storageLocation }),
+        ...(storageLocation !== undefined && {
+          storageLocation: typeof storageLocation === 'string' ? storageLocation.trim() : ''
+        }),
         ...(notes !== undefined && { notes: notes ? notes.trim() : null }),
         ...(isFavorite !== undefined && { isFavorite: isFavorite === 'true' || isFavorite === true }),
         imageUrl
