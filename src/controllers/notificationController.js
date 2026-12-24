@@ -1,6 +1,14 @@
 const prisma = require('../config/db');
 const { runExpiryCheck } = require('../services/cronService');
 
+function parsePositiveIntId(rawId) {
+  if (typeof rawId !== 'string' && typeof rawId !== 'number') return null;
+  const trimmed = String(rawId).trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const id = Number(trimmed);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
 // 1. Get User Notifications
 exports.getNotifications = async (req, res) => {
   try {
@@ -41,7 +49,10 @@ exports.getNotifications = async (req, res) => {
 // 2. Mark Single Notification as Read
 exports.markAsRead = async (req, res) => {
   try {
-    const id = parseInt(req.params.id, 10);
+    const id = parsePositiveIntId(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, message: 'Invalid notification ID.' });
+    }
 
     const notif = await prisma.notification.findFirst({
       where: { id, userId: req.user.id }
@@ -84,7 +95,10 @@ exports.markAllAsRead = async (req, res) => {
 // 4. Delete Notification
 exports.deleteNotification = async (req, res) => {
   try {
-    const id = parseInt(req.params.id, 10);
+    const id = parsePositiveIntId(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, message: 'Invalid notification ID.' });
+    }
 
     await prisma.notification.deleteMany({
       where: { id, userId: req.user.id }

@@ -6,35 +6,71 @@ exports.getDashboardOverview = async (req, res) => {
   try {
     const userId = req.user.id;
 
-    // Fetch all active items
-    const items = await prisma.product.findMany({
-      where: { userId, isDeleted: false },
-      include: { category: true },
-      orderBy: { expiryDate: 'asc' }
-    });
+    // Fetch minimal fields for overview + top 5 recently added items in parallel
+    const [items, recentRows] = await Promise.all([
+      prisma.product.findMany({
+        where: { userId, isDeleted: false },
+        select: {
+          id: true,
+          name: true,
+          expiryDate: true,
+          storageLocation: true,
+          isFavorite: true,
+          imageUrl: true,
+          quantity: true,
+          unit: true,
+          brand: true,
+          categoryId: true,
+          category: {
+            select: {
+              id: true,
+              name: true,
+              color: true,
+              icon: true
+            }
+          }
+        },
+        orderBy: { expiryDate: 'asc' }
+      }),
+      prisma.product.findMany({
+        where: { userId, isDeleted: false },
+        include: { category: true },
+        orderBy: { createdAt: 'desc' },
+        take: 5
+      })
+    ]);
 
-    // Enrich with calculated expiry
-    const enriched = items.map(item => ({
-      ...item,
-      ...calculateExpiry(item.expiryDate)
-    }));
+    // Single-pass aggregation across all active items
+    let safeItems = 0;
+    let expiringSoon = 0;
+    let expiringToday = 0;
+    let expiredItems = 0;
+    let favoriteItems = 0;
+    let expiringThisWeek = 0;
+    let expiringThisMonth = 0;
+    let oneToSevenDays = 0;
+    let eightToThirtyDays = 0;
 
-    // Calculate counts
-    const totalItems = enriched.length;
-    const safeItems = enriched.filter(i => i.status === 'Safe').length;
-    const expiringSoon = enriched.filter(i => i.status === 'Expiring Soon').length;
-    const expiringToday = enriched.filter(i => i.status === 'Expiring Today').length;
-    const expiredItems = enriched.filter(i => i.status === 'Expired').length;
-    const favoriteItems = enriched.filter(i => i.isFavorite).length;
-
-    // Items expiring within 7 days
-    const expiringThisWeek = enriched.filter(i => i.daysRemaining >= 0 && i.daysRemaining <= 7).length;
-    // Items expiring within 30 days
-    const expiringThisMonth = enriched.filter(i => i.daysRemaining >= 0 && i.daysRemaining <= 30).length;
-
-    // Category breakdown
     const categoryMap = {};
-    enriched.forEach(item => {
+    const locationMap = {};
+    const upcomingReminders = [];
+    const urgentAlerts = [];
+
+    for (const item of items) {
+      const expiryInfo = calculateExpiry(item.expiryDate);
+      const { status, daysRemaining } = expiryInfo;
+
+      if (status === 'Safe') safeItems += 1;
+      else if (status === 'Expiring Soon') expiringSoon += 1;
+      else if (status === 'Expiring Today') expiringToday += 1;
+      else if (status === 'Expired') expiredItems += 1;
+
+      if (item.isFavorite) favoriteItems += 1;
+      if (daysRemaining >= 0 && daysRemaining <= 7) expiringThisWeek += 1;
+      if (daysRemaining >= 0 && daysRemaining <= 30) expiringThisMonth += 1;
+      if (daysRemaining >= 1 && daysRemaining <= 7) oneToSevenDays += 1;
+      else if (daysRemaining >= 8 && daysRemaining <= 30) eightToThirtyDays += 1;
+
       const catName = item.category?.name || 'Other';
       if (!categoryMap[catName]) {
         categoryMap[catName] = {
@@ -45,41 +81,36 @@ exports.getDashboardOverview = async (req, res) => {
         };
       }
       categoryMap[catName].count += 1;
-    });
-    const categoryBreakdown = Object.values(categoryMap).sort((a, b) => b.count - a.count);
 
-    // Location breakdown
-    const locationMap = {};
-    enriched.forEach(item => {
       const loc = item.storageLocation || 'Other';
       locationMap[loc] = (locationMap[loc] || 0) + 1;
-    });
-    const locationBreakdown = Object.entries(locationMap).map(([location, count]) => ({
-      location,
-      count
-    })).sort((a, b) => b.count - a.count);
 
-    // Expiry distribution (for charts)
+      if (daysRemaining >= 0 && upcomingReminders.length < 6) {
+        upcomingReminders.push({ ...item, ...expiryInfo });
+      }
+      if (daysRemaining <= 0) {
+        urgentAlerts.push({ ...item, ...expiryInfo });
+      }
+    }
+
+    const totalItems = items.length;
+    const categoryBreakdown = Object.values(categoryMap).sort((a, b) => b.count - a.count);
+    const locationBreakdown = Object.entries(locationMap)
+      .map(([location, count]) => ({ location, count }))
+      .sort((a, b) => b.count - a.count);
+
     const distribution = [
       { name: 'Expired', count: expiredItems, color: '#f43f5e' },
       { name: 'Expiring Today', count: expiringToday, color: '#f59e0b' },
-      { name: '1-7 Days', count: enriched.filter(i => i.daysRemaining >= 1 && i.daysRemaining <= 7).length, color: '#fb923c' },
-      { name: '8-30 Days', count: enriched.filter(i => i.daysRemaining >= 8 && i.daysRemaining <= 30).length, color: '#818cf8' },
+      { name: '1-7 Days', count: oneToSevenDays, color: '#fb923c' },
+      { name: '8-30 Days', count: eightToThirtyDays, color: '#818cf8' },
       { name: 'Safe (30+ Days)', count: safeItems, color: '#10b981' }
     ];
 
-    // Upcoming urgent reminders (up to 6 items)
-    const upcomingReminders = enriched
-      .filter(i => i.daysRemaining >= 0)
-      .slice(0, 6);
-
-    // Recently added items (top 5)
-    const recentlyAdded = [...enriched]
-      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
-      .slice(0, 5);
-
-    // Urgent alerts (expired or today)
-    const urgentAlerts = enriched.filter(i => i.daysRemaining <= 0);
+    const recentlyAdded = recentRows.map(item => ({
+      ...item,
+      ...calculateExpiry(item.expiryDate)
+    }));
 
     return res.json({
       success: true,

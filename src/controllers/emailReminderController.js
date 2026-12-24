@@ -1,12 +1,13 @@
 const prisma = require('../config/db');
 const { calculateExpiry } = require('../utils/calculateExpiry');
 const { runExpiryCheck } = require('../services/cronService');
+const { runWithSystemContext } = require('../utils/rlsContext');
 
 /**
  * GET /api/email-reminders/pending
  * Returns unsent expiry email reminders for users with emailNotifications enabled.
  */
-exports.getPendingReminders = async (req, res) => {
+exports.getPendingReminders = (req, res) => runWithSystemContext('email_reminders_pending', async () => {
   try {
     // Ensure today's expiry notifications are generated even if Render woke from sleep
     await runExpiryCheck();
@@ -66,13 +67,13 @@ exports.getPendingReminders = async (req, res) => {
       message: 'Failed to fetch pending email reminders.'
     });
   }
-};
+});
 
 /**
  * POST /api/email-reminders/complete
  * Marks delivered email reminders as sentEmail = true to prevent duplicate emails.
  */
-exports.completeReminders = async (req, res) => {
+exports.completeReminders = (req, res) => runWithSystemContext('email_reminders_complete', async () => {
   try {
     const rawIds = Array.isArray(req.body?.ids)
       ? req.body.ids
@@ -114,4 +115,4 @@ exports.completeReminders = async (req, res) => {
       message: 'Failed to record email reminder delivery.'
     });
   }
-};
+});

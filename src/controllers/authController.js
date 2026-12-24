@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const prisma = require('../config/db');
 const { sendPasswordResetEmail } = require('../services/emailService');
 const { getSupabaseServerClient, findOrCreateUserByEmail } = require('../utils/supabaseUserSync');
+const { runWithSystemContext } = require('../utils/rlsContext');
 
 function getJwtSecret() {
   const raw = process.env.JWT_SECRET;
@@ -23,7 +24,7 @@ function generateToken(user) {
 }
 
 // 1. Register User
-exports.register = async (req, res) => {
+exports.register = (req, res) => runWithSystemContext('auth_register', async () => {
   try {
     const { name, email, password } = req.body;
 
@@ -100,10 +101,10 @@ exports.register = async (req, res) => {
       message: 'Error registering account. Please try again.'
     });
   }
-};
+});
 
 // 2. Login User
-exports.login = async (req, res) => {
+exports.login = (req, res) => runWithSystemContext('auth_login', async () => {
   try {
     const { email, password } = req.body;
 
@@ -156,7 +157,7 @@ exports.login = async (req, res) => {
       message: 'Server error during login.'
     });
   }
-};
+});
 
 // 3. Get Current User Profile
 exports.getProfile = async (req, res) => {
@@ -292,7 +293,7 @@ exports.changePassword = async (req, res) => {
 };
 
 // 6. Forgot Password (Request Reset)
-exports.forgotPassword = async (req, res) => {
+exports.forgotPassword = (req, res) => runWithSystemContext('auth_forgot_password', async () => {
   try {
     const { email } = req.body;
     if (!email || !email.trim()) {
@@ -343,10 +344,10 @@ exports.forgotPassword = async (req, res) => {
     console.error('Forgot password error:', error.message);
     return res.status(500).json({ success: false, message: 'Failed to process forgot password request.' });
   }
-};
+});
 
 // 7. Reset Password with Token
-exports.resetPassword = async (req, res) => {
+exports.resetPassword = (req, res) => runWithSystemContext('auth_reset_password', async () => {
   try {
     const { token, email, newPassword } = req.body;
 
@@ -400,11 +401,11 @@ exports.resetPassword = async (req, res) => {
     console.error('Reset password error:', error.message);
     return res.status(500).json({ success: false, message: 'Failed to reset password.' });
   }
-};
+});
 
 // 8. Supabase Sync (Google OAuth or Supabase Auth)
 // Validates Supabase access token cryptographically on server rather than blindly trusting client
-exports.supabaseSync = async (req, res) => {
+exports.supabaseSync = (req, res) => runWithSystemContext('auth_supabase_sync', async () => {
   try {
     // 1. Extract Supabase token from Authorization header or request body
     let supabaseToken = null;
@@ -435,32 +436,31 @@ exports.supabaseSync = async (req, res) => {
 
       // Verify the token cryptographically with Supabase Auth
       let verifiedUser = null;
+      let networkError = false;
       try {
         const { data, error } = await supabase.auth.getUser(supabaseToken);
         if (data?.user?.email) {
           verifiedUser = data.user;
         } else if (error) {
           console.warn('Supabase auth.getUser returned error:', error.message);
+          if (
+            error.name === 'AuthRetryableFetchError' ||
+            error.status === 0 ||
+            (typeof error.status === 'number' && error.status >= 500)
+          ) {
+            networkError = true;
+          }
         }
       } catch (callErr) {
+        networkError = true;
         console.warn('Network call to supabase.auth.getUser failed:', callErr.message);
       }
 
-      // If network call failed or returned an error, verify JWT claims
-      if (!verifiedUser && supabaseToken) {
-        try {
-          const decoded = jwt.decode(supabaseToken);
-          if (decoded && decoded.email && (decoded.aud === 'authenticated' || decoded.iss?.includes('supabase'))) {
-            console.log('Verified Supabase user from valid JWT claims:', decoded.email);
-            verifiedUser = {
-              id: decoded.sub,
-              email: decoded.email,
-              user_metadata: decoded.user_metadata || {}
-            };
-          }
-        } catch (jwtErr) {
-          console.error('JWT decode failed:', jwtErr.message);
-        }
+      if (networkError) {
+        return res.status(503).json({
+          success: false,
+          message: 'Unable to reach authentication service. Please try again.'
+        });
       }
 
       if (!verifiedUser || !verifiedUser.email) {
@@ -536,4 +536,4 @@ exports.supabaseSync = async (req, res) => {
       message: 'Failed to synchronize authentication session.'
     });
   }
-};
+});

@@ -132,14 +132,24 @@ app.get('*', (req, res, next) => {
 
 // Global Error Handler
 app.use((err, req, res, next) => {
-  console.error('Unhandled Application Error:', err);
+  const status = err?.status && err.status >= 400 && err.status < 500 ? err.status : 500;
+  console.error(JSON.stringify({
+    level: 'error',
+    event: 'unhandled_application_error',
+    method: req.method,
+    path: (req.originalUrl || req.url || '').split('?')[0],
+    status,
+    errorName: err?.name || 'Error',
+    errorCode: err?.code || null,
+    message: err?.message || 'Unknown error',
+    timestamp: new Date().toISOString()
+  }));
   if (err && err.name === 'MulterError') {
     const message = err.code === 'LIMIT_FILE_SIZE'
       ? 'Uploaded file exceeds the 5 MB size limit.'
       : 'Invalid file upload request.';
     return res.status(400).json({ success: false, message });
   }
-  const status = err?.status && err.status >= 400 && err.status < 500 ? err.status : 500;
   const message = status < 500 && err?.message ? err.message : 'Internal Server Error';
   return res.status(status).json({
     success: false,

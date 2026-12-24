@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const prisma = require('../config/db');
 const { getSupabaseServerClient, findOrCreateUserByEmail } = require('../utils/supabaseUserSync');
+const { runWithUserContext, runWithSystemContext } = require('../utils/rlsContext');
 
 function getJwtSecret() {
   const raw = process.env.JWT_SECRET;
@@ -32,30 +33,34 @@ const authenticate = async (req, res, next) => {
     let user = null;
     try {
       const decoded = jwt.verify(token, getJwtSecret());
-      if (decoded?.id) {
-        user = await prisma.user.findUnique({
-          where: { id: decoded.id },
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            avatar: true,
-            createdAt: true
-          }
-        });
-      }
-      if (!user && decoded?.email) {
-        user = await prisma.user.findUnique({
-          where: { email: decoded.email.toLowerCase().trim() },
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            avatar: true,
-            createdAt: true
-          }
-        });
-      }
+      user = await runWithSystemContext('auth_middleware_jwt', async () => {
+        let found = null;
+        if (decoded?.id) {
+          found = await prisma.user.findUnique({
+            where: { id: decoded.id },
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              avatar: true,
+              createdAt: true
+            }
+          });
+        }
+        if (!found && decoded?.email) {
+          found = await prisma.user.findUnique({
+            where: { email: decoded.email.toLowerCase().trim() },
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              avatar: true,
+              createdAt: true
+            }
+          });
+        }
+        return found;
+      });
     } catch (jwtErr) {
       if (jwtErr.name === 'TokenExpiredError') {
         throw jwtErr;
@@ -67,11 +72,13 @@ const authenticate = async (req, res, next) => {
         const { data, error } = await supabase.auth.getUser(token);
         if (!error && data?.user?.email) {
           const meta = data.user.user_metadata || {};
-          user = await findOrCreateUserByEmail({
-            email: data.user.email,
-            name: meta.full_name || meta.name || meta.user_name,
-            avatar: meta.avatar_url || meta.picture || null
-          });
+          user = await runWithSystemContext('auth_middleware_supabase', () =>
+            findOrCreateUserByEmail({
+              email: data.user.email,
+              name: meta.full_name || meta.name || meta.user_name,
+              avatar: meta.avatar_url || meta.picture || null
+            })
+          );
         }
       }
     }
@@ -84,7 +91,7 @@ const authenticate = async (req, res, next) => {
     }
 
     req.user = user;
-    next();
+    return runWithUserContext(user.id, () => next());
   } catch (error) {
     if (error.name === 'TokenExpiredError') {
       return res.status(401).json({

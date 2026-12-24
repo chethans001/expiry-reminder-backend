@@ -1,4 +1,5 @@
 const prisma = require('../config/db');
+const { runWithSystemContext } = require('../utils/rlsContext');
 
 const DEFAULT_CATEGORIES = [
   { name: 'Food', icon: 'Utensils', color: '#10B981' },
@@ -19,24 +20,26 @@ const DEFAULT_CATEGORIES = [
  * Ensures all default categories exist in the database.
  */
 async function ensureDefaultCategories() {
-  const existingDefaults = await prisma.category.findMany({
-    where: { isDefault: true },
-    select: { name: true }
-  });
-
-  const existingNames = new Set(existingDefaults.map((c) => c.name.toLowerCase()));
-  const missing = DEFAULT_CATEGORIES.filter((c) => !existingNames.has(c.name.toLowerCase()));
-
-  if (missing.length > 0) {
-    await prisma.category.createMany({
-      data: missing.map((cat) => ({
-        name: cat.name,
-        icon: cat.icon,
-        color: cat.color,
-        isDefault: true
-      }))
+  return runWithSystemContext('seed_default_categories', async () => {
+    const existingDefaults = await prisma.category.findMany({
+      where: { isDefault: true },
+      select: { name: true }
     });
-  }
+
+    const existingNames = new Set(existingDefaults.map((c) => c.name.toLowerCase()));
+    const missing = DEFAULT_CATEGORIES.filter((c) => !existingNames.has(c.name.toLowerCase()));
+
+    if (missing.length > 0) {
+      await prisma.category.createMany({
+        data: missing.map((cat) => ({
+          name: cat.name,
+          icon: cat.icon,
+          color: cat.color,
+          isDefault: true
+        }))
+      });
+    }
+  });
 }
 
 /**

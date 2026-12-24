@@ -104,7 +104,8 @@ async function sendPushToUser(userId, { title, body, data = {} }) {
         priority: 'high',
         notification: {
           channelId: 'expiry_reminders_v2',
-          sound: 'expiry_reminder_tone'
+          sound: 'expiry_reminder_tone',
+          icon: 'ic_stat_notification'
         }
       },
       webpush: {

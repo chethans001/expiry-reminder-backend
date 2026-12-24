@@ -1,7 +1,43 @@
 const prisma = require('../config/db');
-const { calculateExpiry } = require('../utils/calculateExpiry');
+const { calculateExpiry, getIstDayStart } = require('../utils/calculateExpiry');
 const { resolveValidCategoryForUser } = require('../utils/defaultCategories');
 const { uploadProductImage, deleteProductImageByUrl } = require('../services/storageService');
+
+function parsePositiveIntId(rawId) {
+  if (typeof rawId !== 'string' && typeof rawId !== 'number') return null;
+  const trimmed = String(rawId).trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const id = Number(trimmed);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+function validateImageUrl(rawUrl) {
+  if (rawUrl === undefined || rawUrl === null || rawUrl === '') {
+    return { valid: true, value: null };
+  }
+  if (typeof rawUrl !== 'string') {
+    return { valid: false, message: 'Invalid image URL.' };
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { valid: true, value: null };
+  }
+  if (trimmed.startsWith('/uploads/') && !trimmed.includes('..')) {
+    return { valid: true, value: trimmed };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') {
+      return { valid: true, value: trimmed };
+    }
+  } catch {
+    // invalid URL
+  }
+  return {
+    valid: false,
+    message: 'Invalid image URL. Only HTTPS URLs or /uploads/ paths are allowed.'
+  };
+}
 
 const DEFAULT_STORAGE_LOCATIONS = [
   'Refrigerator',
@@ -119,7 +155,9 @@ exports.getItems = async (req, res) => {
       status,
       favorite,
       trash,
-      sort = 'expiryAsc'
+      sort = 'expiryAsc',
+      limit,
+      offset
     } = req.query;
 
     const isDeleted = trash === 'true';
@@ -155,6 +193,23 @@ exports.getItems = async (req, res) => {
       ];
     }
 
+    // Apply status filter at database level using IST day boundaries for accurate pagination
+    if (status && status !== 'all') {
+      const s = status.toLowerCase();
+      const todayStart = getIstDayStart();
+      const tomorrowStart = new Date(todayStart.getTime() + 86400000);
+      const day30End = new Date(todayStart.getTime() + 31 * 86400000);
+      if (s === 'expired') {
+        where.expiryDate = { lt: todayStart };
+      } else if (s === 'today' || s === 'expiring-today') {
+        where.expiryDate = { gte: todayStart, lt: tomorrowStart };
+      } else if (s === 'soon' || s === 'expiring-soon') {
+        where.expiryDate = { gte: tomorrowStart, lt: day30End };
+      } else if (s === 'safe') {
+        where.expiryDate = { gte: day30End };
+      }
+    }
+
     // Determine orderBy
     let orderBy = { expiryDate: 'asc' };
     if (sort === 'expiryDesc') orderBy = { expiryDate: 'desc' };
@@ -163,13 +218,21 @@ exports.getItems = async (req, res) => {
     else if (sort === 'newest') orderBy = { createdAt: 'desc' };
     else if (sort === 'frequent') orderBy = { useCount: 'desc' };
 
-    const items = await prisma.product.findMany({
-      where,
-      orderBy,
-      include: {
-        category: true
-      }
-    });
+    const hasPagination = limit !== undefined && limit !== '';
+    const parsedLimit = hasPagination ? Math.min(Math.max(parseInt(limit, 10) || 30, 1), 100) : undefined;
+    const parsedOffset = hasPagination ? Math.max(parseInt(offset, 10) || 0, 0) : 0;
+
+    const [items, totalCount] = await Promise.all([
+      prisma.product.findMany({
+        where,
+        orderBy,
+        ...(hasPagination ? { take: parsedLimit, skip: parsedOffset } : {}),
+        include: {
+          category: true
+        }
+      }),
+      hasPagination ? prisma.product.count({ where }) : Promise.resolve(null)
+    ]);
 
     // Attach calculated smart expiry info to every item
     const enrichedItems = items.map(item => {
@@ -180,20 +243,14 @@ exports.getItems = async (req, res) => {
       };
     });
 
-    // Filter by status if requested (Safe, Expiring Soon, Expiring Today, Expired)
-    let filteredItems = enrichedItems;
-    if (status && status !== 'all') {
-      const s = status.toLowerCase();
-      if (s === 'safe') filteredItems = enrichedItems.filter(i => i.status === 'Safe');
-      else if (s === 'soon' || s === 'expiring-soon') filteredItems = enrichedItems.filter(i => i.status === 'Expiring Soon');
-      else if (s === 'today' || s === 'expiring-today') filteredItems = enrichedItems.filter(i => i.status === 'Expiring Today');
-      else if (s === 'expired') filteredItems = enrichedItems.filter(i => i.status === 'Expired');
-    }
+    const effectiveTotal = totalCount !== null ? totalCount : enrichedItems.length;
 
     return res.json({
       success: true,
-      count: filteredItems.length,
-      items: filteredItems
+      count: enrichedItems.length,
+      totalCount: effectiveTotal,
+      hasMore: hasPagination ? parsedOffset + enrichedItems.length < effectiveTotal : false,
+      items: enrichedItems
     });
   } catch (error) {
     console.error('Fetch items error:', error);
@@ -204,7 +261,10 @@ exports.getItems = async (req, res) => {
 // 2. Get Single Item Details
 exports.getItemById = async (req, res) => {
   try {
-    const id = parseInt(req.params.id, 10);
+    const id = parsePositiveIntId(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, message: 'Invalid item ID.' });
+    }
     const item = await prisma.product.findFirst({
       where: { id, userId: req.user.id },
       include: {
@@ -276,10 +336,16 @@ exports.createItem = async (req, res) => {
       });
     }
 
-    let imageUrl = req.body.imageUrl || null;
+    let imageUrl = null;
     if (req.file) {
       newlyUploadedUrl = await uploadProductImage(req.user.id, req.file);
       imageUrl = newlyUploadedUrl;
+    } else if (req.body.imageUrl !== undefined) {
+      const urlCheck = validateImageUrl(req.body.imageUrl);
+      if (!urlCheck.valid) {
+        return res.status(400).json({ success: false, message: urlCheck.message });
+      }
+      imageUrl = urlCheck.value;
     }
 
     const parsedQuantity = quantity ? parseFloat(quantity) : 1;
@@ -342,7 +408,10 @@ exports.createItem = async (req, res) => {
 exports.updateItem = async (req, res) => {
   let newlyUploadedUrl = null;
   try {
-    const id = parseInt(req.params.id, 10);
+    const id = parsePositiveIntId(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, message: 'Invalid item ID.' });
+    }
 
     const existing = await prisma.product.findFirst({
       where: { id, userId: req.user.id }
@@ -398,7 +467,11 @@ exports.updateItem = async (req, res) => {
     } else if (req.body.removeImage === 'true' || req.body.removeImage === true) {
       imageUrl = null;
     } else if (req.body.imageUrl !== undefined) {
-      imageUrl = req.body.imageUrl || null;
+      const urlCheck = validateImageUrl(req.body.imageUrl);
+      if (!urlCheck.valid) {
+        return res.status(400).json({ success: false, message: urlCheck.message });
+      }
+      imageUrl = urlCheck.value;
     }
 
     const updated = await prisma.product.update({
@@ -464,7 +537,10 @@ exports.updateItem = async (req, res) => {
 // 5. Soft Delete Item (Move to Trash)
 exports.deleteItem = async (req, res) => {
   try {
-    const id = parseInt(req.params.id, 10);
+    const id = parsePositiveIntId(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, message: 'Invalid item ID.' });
+    }
 
     const existing = await prisma.product.findFirst({
       where: { id, userId: req.user.id }
@@ -504,7 +580,10 @@ exports.deleteItem = async (req, res) => {
 // 6. Restore Item from Trash
 exports.restoreItem = async (req, res) => {
   try {
-    const id = parseInt(req.params.id, 10);
+    const id = parsePositiveIntId(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, message: 'Invalid item ID.' });
+    }
 
     const existing = await prisma.product.findFirst({
       where: { id, userId: req.user.id }
@@ -544,7 +623,10 @@ exports.restoreItem = async (req, res) => {
 // 7. Permanent Delete Item
 exports.permanentDeleteItem = async (req, res) => {
   try {
-    const id = parseInt(req.params.id, 10);
+    const id = parsePositiveIntId(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, message: 'Invalid item ID.' });
+    }
 
     const existing = await prisma.product.findFirst({
       where: { id, userId: req.user.id }
@@ -575,7 +657,10 @@ exports.permanentDeleteItem = async (req, res) => {
 // 8. Toggle Favorite
 exports.toggleFavorite = async (req, res) => {
   try {
-    const id = parseInt(req.params.id, 10);
+    const id = parsePositiveIntId(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, message: 'Invalid item ID.' });
+    }
 
     const existing = await prisma.product.findFirst({
       where: { id, userId: req.user.id }

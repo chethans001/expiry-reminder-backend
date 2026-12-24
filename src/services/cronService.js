@@ -3,6 +3,7 @@ const prisma = require('../config/db');
 const { calculateExpiry, getIstDayStart } = require('../utils/calculateExpiry');
 const { sendExpiryReminderEmail } = require('./emailService');
 const { sendPushToUser } = require('./pushService');
+const { runWithSystemContext } = require('../utils/rlsContext');
 
 let inFlightGlobalCheck = null;
 const inFlightUserChecks = new Map();
@@ -39,23 +40,46 @@ async function runExpiryCheck(options = {}) {
 }
 
 async function executeExpiryCheck(scopedUserId) {
-  console.log(scopedUserId ? `[CRON] Running scoped expiry check for user ${scopedUserId}...` : '[CRON] Running daily expiry reminder job...');
+  return runWithSystemContext(
+    scopedUserId ? `cron_user_${scopedUserId}` : 'cron_global',
+    async () => {
+      console.log(scopedUserId ? `[CRON] Running scoped expiry check for user ${scopedUserId}...` : '[CRON] Running daily expiry reminder job...');
   try {
-    // 1. Fetch active products (all users for cron, or scoped to one user for manual trigger)
-    const products = await prisma.product.findMany({
-      where: {
-        isDeleted: false,
-        ...(scopedUserId ? { userId: scopedUserId } : {})
-      },
-      include: {
-        category: true,
-        user: {
-          include: {
-            preference: true
+    // 1. Fetch active products and today's existing notifications in two batched queries (eliminates N+1)
+    const todayStart = getIstDayStart();
+    const [products, existingToday] = await Promise.all([
+      prisma.product.findMany({
+        where: {
+          isDeleted: false,
+          ...(scopedUserId ? { userId: scopedUserId } : {})
+        },
+        include: {
+          category: true,
+          user: {
+            include: {
+              preference: true
+            }
           }
         }
-      }
-    });
+      }),
+      prisma.notification.findMany({
+        where: {
+          createdAt: { gte: todayStart },
+          ...(scopedUserId ? { userId: scopedUserId } : {})
+        },
+        select: {
+          userId: true,
+          productId: true,
+          daysRemaining: true
+        }
+      })
+    ]);
+
+    const existingNotifKeys = new Set(
+      existingToday
+        .filter((n) => n.productId !== null)
+        .map((n) => `${n.userId}:${n.productId}:${n.daysRemaining}`)
+    );
 
     const userEmailsToBatch = new Map(); // userId -> { user, items: [] }
     const userPushToBatch = new Map(); // userId -> { alerts: [] }
@@ -123,18 +147,9 @@ async function executeExpiryCheck(scopedUserId) {
       if (!shouldNotify) continue;
 
       // Prevent duplicate notification/email for the same product and stage today (IST)
-      const todayStart = getIstDayStart();
-
-      const existingNotif = await prisma.notification.findFirst({
-        where: {
-          userId: user.id,
-          productId: product.id,
-          daysRemaining: days,
-          createdAt: { gte: todayStart }
-        }
-      });
-
-      if (!existingNotif) {
+      const notifKey = `${user.id}:${product.id}:${days}`;
+      if (!existingNotifKeys.has(notifKey)) {
+        existingNotifKeys.add(notifKey);
         const shouldSendEmail = Boolean(pref.emailNotifications && user.email);
 
         if (pref.inAppNotifications || shouldSendEmail) {
@@ -226,6 +241,7 @@ async function executeExpiryCheck(scopedUserId) {
   } catch (err) {
     console.error('[CRON] Error during expiry reminder job:', err);
   }
+  });
 }
 
 function initCron() {

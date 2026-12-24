@@ -21,7 +21,7 @@
   "author": "Expiry Reminder Team",
   "license": "ISC",
   "dependencies": {
-    "@prisma/client": "^6.2.0",
+    "@prisma/client": "6.19.3",
     "@supabase/supabase-js": "^2.119.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
@@ -38,6 +38,6 @@
   },
   "devDependencies": {
     "nodemon": "^3.1.9",
-    "prisma": "^6.2.0"
+    "prisma": "6.19.3"
   }
 }
