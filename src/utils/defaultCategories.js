@@ -64,7 +64,25 @@ async function resolveValidCategoryForUser(userId, categoryId, categoryName) {
       }
     });
 
-    if (found) return { category: found };
+    if (found) {
+      // If frontend sent a fallback category ID alongside an explicit categoryName that differs,
+      // prefer the user/default category matching categoryName so selections never mismatch.
+      if (
+        categoryName &&
+        typeof categoryName === 'string' &&
+        categoryName.trim() &&
+        found.name.trim().toLowerCase() !== categoryName.trim().toLowerCase()
+      ) {
+        const byExplicitName = await prisma.category.findFirst({
+          where: {
+            name: { equals: categoryName.trim(), mode: 'insensitive' },
+            OR: [{ isDefault: true }, { userId }]
+          }
+        });
+        if (byExplicitName) return { category: byExplicitName };
+      }
+      return { category: found };
+    }
 
     // Ensure default categories are seeded in case the table was empty
     await ensureDefaultCategories();

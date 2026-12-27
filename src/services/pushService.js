@@ -78,14 +78,12 @@ async function sendPushToUser(userId, { title, body, data = {} }) {
 
   const deviceRows = await prisma.deviceToken.findMany({
     where: { userId },
-    select: { id: true, token: true }
+    select: { id: true, token: true, platform: true }
   });
 
   if (!deviceRows.length) {
     return { sent: 0 };
   }
-
-  const tokens = deviceRows.map((d) => d.token);
 
   // Ensure all data values are strings as required by FCM
   const stringData = {};
@@ -95,41 +93,66 @@ async function sendPushToUser(userId, { title, body, data = {} }) {
     }
   }
 
-  try {
-    const response = await messaging.sendEachForMulticast({
-      tokens,
-      notification: { title, body },
-      data: stringData,
-      android: {
-        priority: 'high',
-        notification: {
-          channelId: 'expiry_reminders_v2',
-          sound: 'expiry_reminder_tone',
-          icon: 'ic_stat_notification'
-        }
-      },
-      webpush: {
-        notification: {
-          icon: '/favicon.svg',
-          badge: '/favicon.svg'
-        }
-      }
-    });
+  const androidTokens = deviceRows.filter((d) => d.platform === 'android').map((d) => d.token);
+  const webTokens = deviceRows.filter((d) => d.platform !== 'android').map((d) => d.token);
 
+  try {
+    let successCount = 0;
+    let failureCount = 0;
     const invalidTokens = [];
-    response.responses.forEach((res, idx) => {
-      if (!res.success) {
-        const code = res.error?.code;
-        if (
-          code === 'messaging/registration-token-not-registered' ||
-          code === 'messaging/invalid-registration-token'
-        ) {
-          invalidTokens.push(tokens[idx]);
-        } else {
-          console.warn(`[FCM] Delivery failure for user ${userId}:`, res.error?.message || code);
+
+    const collectFailures = (response, tokenList) => {
+      successCount += response.successCount || 0;
+      failureCount += response.failureCount || 0;
+      response.responses.forEach((res, idx) => {
+        if (!res.success) {
+          const code = res.error?.code;
+          if (
+            code === 'messaging/registration-token-not-registered' ||
+            code === 'messaging/invalid-registration-token'
+          ) {
+            invalidTokens.push(tokenList[idx]);
+          } else {
+            console.warn(`[FCM] Delivery failure for user ${userId}:`, res.error?.message || code);
+          }
         }
-      }
-    });
+      });
+    };
+
+    // Android: send data-only FCM so ExpiryFirebaseMessagingService always builds the notification
+    // with NotificationCompat.Builder (setSmallIcon(R.drawable.ic_stat_notification), setLargeIcon(null))
+    if (androidTokens.length > 0) {
+      const androidRes = await messaging.sendEachForMulticast({
+        tokens: androidTokens,
+        data: {
+          ...stringData,
+          title: String(title || 'Expiry Reminder'),
+          body: String(body || 'You have an item expiry update.'),
+          channelId: 'expiry_reminders_v2',
+          sound: 'expiry_reminder_tone'
+        },
+        android: {
+          priority: 'high'
+        }
+      });
+      collectFailures(androidRes, androidTokens);
+    }
+
+    // Web: keep notification + webpush payload
+    if (webTokens.length > 0) {
+      const webRes = await messaging.sendEachForMulticast({
+        tokens: webTokens,
+        notification: { title, body },
+        data: stringData,
+        webpush: {
+          notification: {
+            icon: '/favicon.svg',
+            badge: '/favicon.svg'
+          }
+        }
+      });
+      collectFailures(webRes, webTokens);
+    }
 
     if (invalidTokens.length > 0) {
       await prisma.deviceToken.deleteMany({
@@ -137,8 +160,8 @@ async function sendPushToUser(userId, { title, body, data = {} }) {
       });
     }
 
-    console.log(`[FCM] Sent push to user=${userId} success=${response.successCount} failed=${response.failureCount}`);
-    return { sent: response.successCount, failed: response.failureCount };
+    console.log(`[FCM] Sent push to user=${userId} success=${successCount} failed=${failureCount}`);
+    return { sent: successCount, failed: failureCount };
   } catch (err) {
     console.error(`[FCM] Error sending push to user ${userId}:`, err.message);
     return { sent: 0, error: err.message };
