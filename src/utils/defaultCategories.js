@@ -13,7 +13,14 @@ const DEFAULT_CATEGORIES = [
   { name: 'Household Products', icon: 'Home', color: '#6366F1' },
   { name: 'Cleaning Products', icon: 'Sparkle', color: '#06B6D4' },
   { name: 'Baby Products', icon: 'Baby', color: '#A855F7' },
-  { name: 'Other', icon: 'Package', color: '#64748B' }
+  { name: 'Other', icon: 'Package', color: '#64748B' },
+  { name: 'Face Care', icon: 'Sparkles', color: '#EC4899' },
+  { name: 'Hair Care', icon: 'Smile', color: '#8B5CF6' },
+  { name: 'Body Care', icon: 'Heart', color: '#F43F5E' },
+  { name: 'Oral Care', icon: 'Smile', color: '#06B6D4' },
+  { name: 'Hygiene', icon: 'Sparkle', color: '#14B8A6' },
+  { name: 'Bakery', icon: 'Utensils', color: '#F59E0B' },
+  { name: 'Grocery', icon: 'Package', color: '#10B981' }
 ];
 
 /**

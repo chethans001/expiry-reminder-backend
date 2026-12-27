@@ -40,6 +40,7 @@ function validateImageUrl(rawUrl) {
 }
 
 const DEFAULT_STORAGE_LOCATIONS = [
+  'Personal Care Shelf',
   'Refrigerator',
   'Freezer',
   'Kitchen Shelf',
