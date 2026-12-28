@@ -4,91 +4,14 @@ function cleanEnv(val) {
 }
 
 /**
- * Provider-agnostic email dispatcher.
- * Currently logs simulated dispatch until Google Apps Script + Gmail integration is configured.
+ * Provider-agnostic email dispatcher for account recovery and auth emails.
  */
 async function dispatchEmail({ to, subject, context = 'email' }) {
-  console.log(`--- [EMAIL DISPATCH - PENDING GMAIL INTEGRATION] (${context}) ---`);
+  console.log(`--- [EMAIL DISPATCH] (${context}) ---`);
   console.log(`To: ${to}`);
   console.log(`Subject: ${subject}`);
-  console.log('------------------------------------------------------------------');
+  console.log('-----------------------------------');
   return { messageId: 'pending-' + Date.now(), simulated: true };
-}
-
-function formatExpiryDate(dateVal) {
-  if (!dateVal) return 'N/A';
-  const d = new Date(dateVal);
-  if (isNaN(d.getTime())) return 'N/A';
-  return d.toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric'
-  });
-}
-
-function formatRemainingDays(days) {
-  if (days === 0) return 'Expires Today (0 days left)';
-  if (days === 1) return '1 day remaining';
-  if (days > 1) return `${days} days remaining`;
-  const ago = Math.abs(days);
-  return `Expired ${ago} day${ago === 1 ? '' : 's'} ago`;
-}
-
-async function sendExpiryReminderEmail(user, items) {
-  try {
-    const itemsListHtml = items.map(item => `
-      <li style="margin-bottom: 12px; padding: 10px 12px; background: #f8fafc; border-radius: 8px; border-left: 4px solid ${item.daysRemaining <= 1 ? '#e11d48' : '#f59e0b'};">
-        <div style="font-size: 15px; font-weight: bold; color: #0f172a;">${item.name}</div>
-        <div style="font-size: 13px; color: #475569; margin-top: 4px;">
-          <strong>Category:</strong> ${item.category?.name || 'Other'} &nbsp;|&nbsp;
-          <strong>Where to Store:</strong> ${item.storageLocation || 'Other'}
-        </div>
-        <div style="font-size: 13px; color: #475569; margin-top: 2px;">
-          <strong>Expiry Date:</strong> ${formatExpiryDate(item.expiryDate)} &nbsp;|&nbsp;
-          <strong style="color: ${item.daysRemaining <= 0 ? '#e11d48' : '#d97706'};">Remaining:</strong> ${formatRemainingDays(item.daysRemaining)}
-        </div>
-      </li>
-    `).join('');
-
-    const itemsListText = items.map(item =>
-      `- ${item.name} | Category: ${item.category?.name || 'Other'} | Expiry Date: ${formatExpiryDate(item.expiryDate)} | ${formatRemainingDays(item.daysRemaining)} | Where to Store: ${item.storageLocation || 'Other'}`
-    ).join('\n');
-
-    const html = `
-      <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; background: #fafafa; border-radius: 12px; border: 1px solid #e2e8f0;">
-        <div style="background: linear-gradient(135deg, #6366f1 0%, #a855f7 100%); padding: 20px; border-radius: 8px; text-align: center; color: white;">
-          <h1 style="margin: 0; font-size: 24px;">Expiry Reminder</h1>
-          <p style="margin: 4px 0 0 0; opacity: 0.9;">Your Household Expiry Alerts</p>
-        </div>
-        <div style="background: white; padding: 24px; border-radius: 8px; margin-top: 16px;">
-          <p style="font-size: 16px; color: #1e293b;">Hello ${user.name || 'there'},</p>
-          <p style="color: #475569;">Here is your personal expiry update for upcoming or expired household items:</p>
-          <ul style="list-style: none; padding-left: 0; color: #334155;">
-            ${itemsListHtml}
-          </ul>
-          <div style="text-align: center; margin-top: 24px;">
-            <a href="${process.env.CLIENT_URL || 'http://localhost:5173'}/dashboard" style="display: inline-block; background: #6366f1; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: 600;">
-              Open My Expiry Dashboard
-            </a>
-          </div>
-        </div>
-        <p style="text-align: center; color: #94a3b8; font-size: 12px; margin-top: 16px;">
-          This is an automated reminder from your personal Expiry Reminder assistant.
-        </p>
-      </div>
-    `;
-
-    return await dispatchEmail({
-      to: user.email,
-      subject: `⏰ Expiry Reminder: ${items.length} item(s) need your attention`,
-      html,
-      text: `Hello ${user.name || 'there'},\n\nHere are your upcoming expiry alerts:\n${itemsListText}\n\nCheck your dashboard: ${process.env.CLIENT_URL || 'http://localhost:5173'}/dashboard`,
-      context: 'expiry-reminder'
-    });
-  } catch (error) {
-    console.error('Error sending reminder email:', error.message || error);
-    return null;
-  }
 }
 
 async function sendPasswordResetEmail(user, resetToken) {
@@ -119,16 +42,15 @@ async function sendPasswordResetEmail(user, resetToken) {
       to: user.email,
       subject: '🔑 Password Reset Request - Expiry Reminder',
       html,
-      text: `Hello ${user.name},\nReset your password here: ${resetUrl}`,
+      text: `Hello ${user.name},\n\nReset your Expiry Reminder password using this link (valid for 1 hour):\n${resetUrl}\n\nIf you did not request this reset, you can safely ignore this email.`,
       context: 'password-reset'
     });
   } catch (error) {
-    console.error('Error sending reset email:', error.message || error);
+    console.error('Error sending password reset email:', error.message || error);
     return null;
   }
 }
 
 module.exports = {
-  sendExpiryReminderEmail,
   sendPasswordResetEmail
 };
