@@ -246,10 +246,12 @@ function initCron() {
     }
   );
 
-  // Also trigger a check after server starts
+  // Delay startup expiry check by 30s so waking Render prioritizes user dashboard/auth requests
   setTimeout(() => {
-    runExpiryCheck();
-  }, 5000);
+    runExpiryCheck().catch((err) => {
+      console.error('[CRON] Startup expiry check error:', err?.message || err);
+    });
+  }, 30000);
 
   console.log('[CRON] Daily notification scheduler initialized (09:00 Asia/Kolkata).');
 }
