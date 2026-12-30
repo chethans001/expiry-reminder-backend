@@ -426,85 +426,71 @@ exports.supabaseSync = (req, res) => runWithSystemContext('auth_supabase_sync', 
 
     const supabase = getSupabaseServerClient();
 
-    if (supabase) {
-      if (!supabaseToken) {
-        return res.status(401).json({
-          success: false,
-          message: 'Supabase authentication token is required for server-side verification.'
-        });
-      }
-
-      // Verify the token cryptographically with Supabase Auth
-      let verifiedUser = null;
-      let networkError = false;
-      try {
-        const { data, error } = await supabase.auth.getUser(supabaseToken);
-        if (data?.user?.email) {
-          verifiedUser = data.user;
-        } else if (error) {
-          console.warn('Supabase auth.getUser returned error:', error.message);
-          if (
-            error.name === 'AuthRetryableFetchError' ||
-            error.status === 0 ||
-            (typeof error.status === 'number' && error.status >= 500)
-          ) {
-            networkError = true;
-          }
-        }
-      } catch (callErr) {
-        networkError = true;
-        console.warn('Network call to supabase.auth.getUser failed:', callErr.message);
-      }
-
-      if (networkError) {
-        return res.status(503).json({
-          success: false,
-          message: 'Unable to reach authentication service. Please try again.'
-        });
-      }
-
-      if (!verifiedUser || !verifiedUser.email) {
-        return res.status(401).json({
-          success: false,
-          message: 'Invalid or expired Supabase authentication session. Please sign in again.'
-        });
-      }
-
-      emailClean = verifiedUser.email.toLowerCase().trim();
-      const meta = verifiedUser.user_metadata || {};
-      displayName = (
-        meta.full_name ||
-        meta.name ||
-        meta.user_name ||
-        req.body.name ||
-        emailClean.split('@')[0]
-      ).trim();
-
-      userAvatar =
-        meta.avatar_url ||
-        meta.picture ||
-        req.body.avatar ||
-        null;
-    } else {
-      // In dev or environment without SUPABASE_URL, fall back to validated request body
-      if (process.env.NODE_ENV === 'production' && !req.body.email && !supabaseToken) {
-        return res.status(500).json({
-          success: false,
-          message: 'Supabase server configuration is missing on the backend.'
-        });
-      }
-
-      if (!req.body.email) {
-        return res.status(400).json({
-          success: false,
-          message: 'Email is required from authentication provider.'
-        });
-      }
-
-      emailClean = req.body.email.toLowerCase().trim();
-      displayName = (req.body.name && req.body.name.trim()) || emailClean.split('@')[0];
-      userAvatar = req.body.avatar || null;
+    if (!supabase) {
+      return res.status(503).json({
+        success: false,
+        message: 'Supabase authentication service is not configured on the server.'
+      });
     }
+
+    if (!supabaseToken) {
+      return res.status(401).json({
+        success: false,
+        message: 'Supabase authentication token is required for server-side verification.'
+      });
+    }
+
+    // Verify the token cryptographically with Supabase Auth
+    let verifiedUser = null;
+    let networkError = false;
+    try {
+      const { data, error } = await supabase.auth.getUser(supabaseToken);
+      if (data?.user?.email) {
+        verifiedUser = data.user;
+      } else if (error) {
+        console.warn('Supabase auth.getUser returned error:', error.message);
+        if (
+          error.name === 'AuthRetryableFetchError' ||
+          error.status === 0 ||
+          (typeof error.status === 'number' && error.status >= 500)
+        ) {
+          networkError = true;
+        }
+      }
+    } catch (callErr) {
+      networkError = true;
+      console.warn('Network call to supabase.auth.getUser failed:', callErr.message);
+    }
+
+    if (networkError) {
+      return res.status(503).json({
+        success: false,
+        message: 'Unable to reach authentication service. Please try again.'
+      });
+    }
+
+    if (!verifiedUser || !verifiedUser.email) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid or expired Supabase authentication session. Please sign in again.'
+      });
+    }
+
+    emailClean = verifiedUser.email.toLowerCase().trim();
+    const meta = verifiedUser.user_metadata || {};
+    displayName = (
+      meta.full_name ||
+      meta.name ||
+      meta.user_name ||
+      req.body.name ||
+      emailClean.split('@')[0]
+    ).trim();
+
+    userAvatar =
+      meta.avatar_url ||
+      meta.picture ||
+      req.body.avatar ||
+      null;
 
     if (!emailClean) {
       return res.status(400).json({

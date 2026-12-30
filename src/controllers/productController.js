@@ -690,8 +690,8 @@ exports.toggleFavorite = async (req, res) => {
 // 9. Increment Usage Count (Mark Used/Consumed)
 exports.useItem = async (req, res) => {
   try {
-    const id = parseInt(req.params.id, 10);
-    if (!Number.isInteger(id) || id <= 0) {
+    const id = parsePositiveIntId(req.params.id);
+    if (!id) {
       return res.status(400).json({ success: false, message: 'Invalid item ID.' });
     }
 
